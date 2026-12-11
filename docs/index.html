@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>EduData Concept</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' app:; script-src 'self' app:; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self' app: 'unsafe-inline'; img-src 'self' app: data: blob:; font-src 'self' app:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' app:; script-src 'self' app: 'wasm-unsafe-eval'; connect-src 'self' https://*.supabase.co https://script.google.com https://script.googleusercontent.com https://generativelanguage.googleapis.com https://www.googleapis.com https://api.github.com https://objects.githubusercontent.com https://github.com; object-src 'none'; base-uri 'none'; form-action 'none'; style-src 'self' app: 'unsafe-inline'; img-src 'self' app: data: blob:; font-src 'self' app:">
 <link rel="stylesheet" href="fonts/fonts.css">
 <style>
 /* Layout: barra de menus fixa no topo; cada menu é uma vista; formulários em grelhas largas com rolagem própria. */
@@ -696,6 +696,21 @@ html.janela-max .ico-rest { display: block; }
 }
 /* ---------------- assistente Gemini ---------------- */
 .ia-fab { position: fixed; right: 20px; bottom: 20px; z-index: 94; width: 52px; height: 52px; border-radius: 26px; background: var(--brand); color: #fff; border: 0; box-shadow: 0 10px 30px rgba(0,0,0,.3); display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform .2s, box-shadow .2s; }
+body.sem-sessao .ia-fab { display: none; }
+/* entrada rápida com PIN e ecrã bloqueado */
+.pin-rapido { display: grid; gap: 8px; padding: 12px; margin: 4px 0 10px; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--brand) 6%, transparent); }
+.pin-rapido .pin-quem { display: flex; gap: 10px; align-items: center; }
+.pin-rapido .av, .eb-cartao .av { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; background: var(--brand); color: #fff; font-weight: 650; font-size: 13px; }
+.pin-rapido small { display: block; color: var(--muted); font-size: 11.5px; }
+.pin-rapido input { flex: 1; min-width: 0; }
+.pin-rapido .btn { white-space: nowrap; }
+.ecra-bloqueado { position: fixed; inset: 0; z-index: 400; display: grid; place-items: center; background: color-mix(in srgb, var(--brand) 55%, #000); backdrop-filter: blur(14px); }
+.eb-cartao { display: grid; gap: 10px; justify-items: center; width: min(340px, 90vw); padding: 28px 24px 18px; border-radius: 14px; background: var(--card, #fff); color: var(--txt, inherit); box-shadow: 0 24px 60px rgba(0,0,0,.35); text-align: center; }
+.eb-cartao small { color: var(--muted); }
+.eb-cartao input { width: 100%; text-align: center; }
+.eb-cartao .btn.primary { width: 100%; }
+body.bloqueado > :not(.ecra-bloqueado):not(script) { filter: blur(2px); }
+.sr-only { position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ia-fab:hover { transform: scale(1.06); box-shadow: 0 14px 36px rgba(0,0,0,.38); }
 .ia-fab svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ia-modal { position: fixed; inset: 0; background: rgba(10,20,22,.5); display: flex; align-items: center; justify-content: center; z-index: 95; padding: 16px; }
@@ -732,6 +747,11 @@ html.janela-max .ico-rest { display: block; }
     <div class="top-sp"></div>
     <div class="icones" id="icones"></div>
     <div class="who" id="who"></div>
+    <div class="winctl" id="winctl" role="group" aria-label="Janela" hidden>
+      <button type="button" class="wc" data-a="minimizar" title="Minimizar" aria-label="Minimizar"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" stroke-width="1"/></svg></button>
+      <button type="button" class="wc" data-a="maximizar" title="Maximizar" aria-label="Maximizar"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1"/></svg></button>
+      <button type="button" class="wc fechar" data-a="sair" title="Fechar" aria-label="Fechar"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 0l10 10M10 0 0 10" stroke="currentColor" stroke-width="1"/></svg></button>
+    </div>
   </div>
   <div class="faixa" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 </header>
@@ -757,13 +777,14 @@ html.janela-max .ico-rest { display: block; }
       <div class="side-pe" id="side-pe">Estatísticas da Educação · Província de Tete</div>
     </nav>
     <main id="view"><div class="loading">A carregar os dados das escolas…</div></main>
-    <button class="ia-fab" id="ia-fab" title="Assistente Gemini (perguntar)" aria-label="Assistente Gemini" onclick="abrirAssistenteIA()"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-9 9 9 9 0 0 0 9 9 9 9 0 0 0 9-9 9 9 0 0 0-9-9z"/><path d="m9 12 2 2 4-4"/></svg></button>
+    <button class="ia-fab" id="ia-fab" title="Assistente Gemini (perguntar)" aria-label="Assistente Gemini"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-9 9 9 9 0 0 0 9 9 9 9 0 0 0 9-9 9 9 0 0 0-9-9z"/><path d="m9 12 2 2 4-4"/></svg></button>
 </div>
 <script src="lib/d3.min.js"></script>
 <script src="lib/xlsx-estilo.js"></script>
+<script src="web/arranque.js"></script>
 <script src="local.js"></script>
 <script src="agg.js"></script>
 <script src="modules/message-access.js"></script>
 <script src="app.js"></script>
 </body>
-</html
+</html>

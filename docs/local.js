@@ -1,4 +1,4 @@
-﻿// Shim para modo Go (navegador): implementa window.educstat sobre a API HTTP do servidor Go.
+// Shim para modo Go (navegador): implementa window.educstat sobre a API HTTP do servidor Go.
 // Mantém compatibilidade com a interface Electron original.
 (() => {
   if (window.educstat) return; // já existe (modo Electron)
@@ -91,7 +91,9 @@
 
     // auth
     hash: (senha, sal) => postJSON('/api/auth/hash', { senha, sal }),
-    entrar: (utilizador, senha) => postJSON('/api/auth/entrar', { utilizador, senha }),
+    // entrada rápida: se o ecrã de entrada pediu PIN, a mesma chamada confere o PIN em vez da palavra-passe
+    entrar: (utilizador, senha) => { const p = window.__pinPendente; window.__pinPendente = null; return p && p.id === String(utilizador || '').trim().toLowerCase() ? postJSON('/api/auth/pin', { op: 'entrar', utilizador: p.id, pin: p.pin }) : postJSON('/api/auth/entrar', { utilizador, senha }); },
+    pin: (op, a) => postJSON('/api/auth/pin', { op, ...(a || {}) }),
     entrarVisitante: () => postJSON('/api/auth/visitante', {}),
     sair: () => postJSON('/api/auth/sair', {}),
     mudarSenha: (a) => postJSON('/api/auth/mudar-senha', a || {}),
@@ -182,7 +184,7 @@
         fd.append('mdb', new Blob([f.dados]), f.nome);
         fd.append('fichas', JSON.stringify(fichas || []));
         fd.append('alfa', JSON.stringify(alfa || []));
-        const r = await fetch('/api/access/export-upload', { method: 'POST', body: fd }).then(x=>x.json()).catch(()=>({ok:false,erro:'Resposta inv?lida'}));
+        const r = await fetch('/api/access/export-upload', { method: 'POST', body: fd }).then(x=>x.json()).catch(()=>({ok:false,erro:'Resposta inválida'}));
         if (r && r.mdbB64) {
           await downloadBytes(r.mdbNome || f.nome, new Blob([base64ToArrayBuffer(r.mdbB64)]));
         } else if (r && r.zipB64) {
@@ -259,14 +261,14 @@
   // repõe o zoom escolhido em sessões anteriores
   try { const z = +(localStorage.getItem('educstatZoom') || 100); if (z !== 100) document.documentElement.style.zoom = z + '%'; } catch {}
 })();
-p
-// Base de dados local com a mesma interface usada pela versÃ£o online (db, user, downloads).
+
+// Base de dados local com a mesma interface usada pela versão online (db, user, downloads).
 (() => {
   const api = window.educstat;
   if (!api) return;
   const COLS = ['fichas', 'resumo', 'escolas', 'alfa', 'centros', 'utilizadores', 'config', 'registo', 'mensagens', 'populacao', 'conflitos'];
   const store = {}; const subs = new Set(); const timers = {}; const adiados = new Set();
-  // fichas, alfa e resumo gravam-se por ano (sÃ³ o ano alterado Ã© reescrito)
+  // fichas, alfa e resumo gravam-se por ano (só o ano alterado é reescrito)
   const PARTIDAS = new Set(['fichas', 'alfa', 'resumo']); const sujos = {};
   const parteDe = (id) => (String(id).split('_')[0] || 'outros').replace(/[^\w-]/g, '') || 'outros';
   const ready = Promise.all(COLS.map(async (c) => {
@@ -275,7 +277,7 @@ p
     if (migrar && PARTIDAS.has(c)) { sujos[c] = new Set([...store[c].keys()].map(parteDe)); await gravar(c); await api.fimMigracao(c); }
   }));
   const cp = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
-  // gravaÃ§Ãµes em fila por colecÃ§Ã£o; uma parte sÃ³ deixa de estar pendente depois de gravada no disco (se falhar, fica para a prÃ³xima tentativa)
+  // gravações em fila por colecção; uma parte só deixa de estar pendente depois de gravada no disco (se falhar, fica para a próxima tentativa)
   const filas = {}; const pendente = {}; window.__erroGravar = null;
   // modo web: o servidor responde "gravado" (Drive confirmado) ou "pendente"
   // (ficou na fila local). Mantém o estado visível para a interface e dispara
@@ -294,7 +296,7 @@ p
   };
   function gravar(c) {
     filas[c] = (filas[c] || Promise.resolve()).then(async () => {
-      if (adiados.has(c)) return; // 1.31.0: ainda nÃ£o lida do disco (antes de entrar): nunca se grava por cima
+      if (adiados.has(c)) return; // 1.31.0: ainda não lida do disco (antes de entrar): nunca se grava por cima
       try {
         if (!PARTIDAS.has(c)) { if (!pendente[c]) return; pendente[c] = false; try { vistaGravacao(await api.save(c, Object.fromEntries(store[c]))); } catch (e) { pendente[c] = true; throw e; } return; }
         for (const p of [...(sujos[c] || [])]) { const o = {}; for (const [k, v] of store[c]) if (parteDe(k) === p) o[k] = v; sujos[c].delete(p); try { vistaGravacao(await api.savePart(c, p, o)); } catch (e) { sujos[c].add(p); throw e; } }
@@ -303,35 +305,35 @@ p
     });
     return filas[c];
   }
-  // espera que tudo o que estÃ¡ pendente fique gravado no disco
+  // espera que tudo o que está pendente fique gravado no disco
   async function flush() { for (const c of Object.keys(timers)) { clearTimeout(timers[c]); delete timers[c]; } for (const c of COLS) if (pendente[c] || sujos[c]?.size) gravar(c); await Promise.all(Object.values(filas)); return !window.__erroGravar; }
   const marcar = (c, id) => { if (PARTIDAS.has(c)) (sujos[c] ||= new Set()).add(parteDe(id)); else pendente[c] = true; };
   const persist = (c) => { clearTimeout(timers[c]); timers[c] = setTimeout(() => { delete timers[c]; gravar(c); }, 200); if (!window.__aSincronizar) { try { window.__aoAlterar?.(c); } catch {} } };
   // ao fechar a janela: o processo principal espera que esta fila termine (ver main.js, 'app:fechar')
-  api.aoFechar?.(async () => { let ok = false; try { ok = await flush(); } catch {} if (!ok && !window.confirm('NÃ£o foi possÃ­vel gravar tudo no disco (' + (window.__erroGravar?.msg || 'erro') + '). Fechar mesmo assim?')) return; api.prontoFechar(); });
+  api.aoFechar?.(async () => { let ok = false; try { ok = await flush(); } catch {} if (!ok && !window.confirm('Não foi possível gravar tudo no disco (' + (window.__erroGravar?.msg || 'erro') + '). Fechar mesmo assim?')) return; api.prontoFechar(); });
   window.addEventListener('beforeunload', () => { for (const c of Object.keys(timers)) { clearTimeout(timers[c]); gravar(c); } });
-  // avisos agrupados: uma importaÃ§Ã£o de milhares de fichas nÃ£o recalcula os ecrÃ£s a cada ficha
+  // avisos agrupados: uma importação de milhares de fichas não recalcula os ecrãs a cada ficha
   let tNot = null; const notify = () => { clearTimeout(tNot); tNot = setTimeout(() => { for (const s of [...subs]) { try { s(); } catch {} } }, 120); };
-  // registos sem data prÃ³pria recebem a hora da alteraÃ§Ã£o (necessÃ¡ria para a sincronizaÃ§Ã£o); o que chega da sincronizaÃ§Ã£o mantÃ©m a sua
+  // registos sem data própria recebem a hora da alteração (necessária para a sincronização); o que chega da sincronização mantém a sua
   const CARIMBO = new Set(['config', 'escolas', 'centros']);
   const carimbo = (c, d) => { if (CARIMBO.has(c) && d && typeof d === 'object' && !window.__aSincronizar) d.em = new Date().toISOString(); return d; };
   const split = (p) => { const i = p.lastIndexOf('/'); return [p.slice(0, i), p.slice(i + 1)]; };
   const snap = (c, id) => { const d = store[c]?.get(id); return { id, exists: d !== undefined, data: () => cp(d), metadata: { fromCache: false, hasPendingWrites: false } }; };
   function docRef(path) {
     const [c, id] = split(path);
-    if (!store[c]) throw new TypeError('colecÃ§Ã£o desconhecida: ' + c);
+    if (!store[c]) throw new TypeError('colecção desconhecida: ' + c);
     return {
       id, path,
       get: async () => snap(c, id),
       set: async (d) => { store[c].set(id, carimbo(c, cp(d))); marcar(c, id); persist(c); notify(); },
-      update: async (d) => { if (!store[c].has(id)) throw { code: 'invalid_argument', message: 'nÃ£o existe' }; store[c].set(id, carimbo(c, { ...store[c].get(id), ...cp(d) })); marcar(c, id); persist(c); notify(); },
+      update: async (d) => { if (!store[c].has(id)) throw { code: 'invalid_argument', message: 'não existe' }; store[c].set(id, carimbo(c, { ...store[c].get(id), ...cp(d) })); marcar(c, id); persist(c); notify(); },
       delete: async () => { store[c].delete(id); marcar(c, id); persist(c); notify(); },
       onSnapshot: (next) => { const s = () => next(snap(c, id)); subs.add(s); setTimeout(s, 0); return () => subs.delete(s); },
     };
   }
   function query(c, filters = [], order = null, lim = 0) {
     const run = () => {
-      // filtra e ordena sobre os dados em memÃ³ria; sÃ³ copia os documentos que saem da consulta
+      // filtra e ordena sobre os dados em memória; só copia os documentos que saem da consulta
       const ok = (o) => filters.every(([f, op, v]) => { const x = o?.[f]; return op === '==' ? x === v : op === '!=' ? x !== v : op === '>' ? x > v : op === '>=' ? x >= v : op === '<' ? x < v : op === '<=' ? x <= v : op === 'in' ? v.includes(x) : true; });
       let ids = []; for (const [id, o] of store[c] || new Map()) if (ok(o)) ids.push(id);
       if (order) { const g = (id) => store[c].get(id)?.[order[0]]; ids.sort((a, b) => { const x = g(a), y = g(b); return (x === y ? 0 : x === undefined ? 1 : y === undefined ? -1 : x > y ? 1 : -1) * (order[1] === 'desc' ? -1 : 1); }); }
@@ -345,7 +347,7 @@ p
       doc: (id) => docRef(c + '/' + (id || Math.random().toString(36).slice(2))), add: async (d) => { const r = docRef(c + '/' + Math.random().toString(36).slice(2)); await r.set(d); return r; },
     };
   }
-  // registos alterados depois de uma data (para a sincronizaÃ§Ã£o): percorre sem copiar e sÃ³ copia os que mudaram
+  // registos alterados depois de uma data (para a sincronização): percorre sem copiar e só copia os que mudaram
   const marcaDe = (o) => { let m = ''; for (const k of ['em', 'criado', 'senhaEm']) if (o && typeof o[k] === 'string' && o[k] > m) m = o[k]; return m; };
   const desde = (c, t) => { const out = []; for (const [id, o] of store[c] || new Map()) if (!t || marcaDe(o) > t) out.push(snap(c, id)); return out; };
   const db = { doc: docRef, collection: (c) => query(c), __desde: desde, __flush: flush };
@@ -365,7 +367,7 @@ p
       return { status: 'saved', caminho: r.caminho };
     },
   };
-  // 1.31.0: depois de entrar, lÃªem-se as colecÃ§Ãµes que ficaram para depois (o que jÃ¡ se escreveu entretanto prevalece)
+  // 1.31.0: depois de entrar, lêem-se as colecções que ficaram para depois (o que já se escreveu entretanto prevalece)
   window.__carregarAdiados = async () => {
     await ready;
     for (const c of [...adiados]) {
@@ -379,6 +381,4 @@ p
   };
   window.__dbPronta = ready;
   window.claude = { use: async (n) => { await ready; return { db, user, downloads }[n] || null; } };
-})()
-
-
+})();

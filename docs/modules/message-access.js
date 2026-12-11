@@ -1,4 +1,3 @@
-;
 /*
  * Política local de visibilidade das mensagens do EducStat Tete.
  *
@@ -50,4 +49,4 @@
   const api = Object.freeze({ canViewMessage, filterVisibleMessages });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.EducStatMessageAccess = api;
-})(typeof window !== 'undefined' ? window : globalThis)
+})(typeof window !== 'undefined' ? window : globalThis);

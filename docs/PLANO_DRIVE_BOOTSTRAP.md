@@ -1,4 +1,4 @@
-﻿# Plano técnico — Bootstrap e armazenamento via Google Drive
+# Plano técnico — Bootstrap e armazenamento via Google Drive
 
 > Documento de planeamento (sem alterações de código de produção).  
 > Projeto: `D:\Extra\EduStat\EducStat$\Versao_1.35.0_restore` (Go + frontend existente).  

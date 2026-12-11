@@ -1,4 +1,3 @@
-.
 // Agregador comum: fichas de escola -> resumo de um distrito e ano (usado pela aplicação e pela geração inicial).
 (function (root) {
   const NIVEL = (e) => (e === 1001 || e === 1002 ? 'EP' : e === 1011 ? 'ESG1' : e >= 1020 && e <= 1023 ? 'ESG2' : 'ETP');
@@ -99,4 +98,4 @@
   }
   const api = { resumo, NIVEL, parseAge, RANGE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.EAgg = api;
-})(typeof window !== 'undefined' ? window : globalThis)
+})(typeof window !== 'undefined' ? window : globalThis);
