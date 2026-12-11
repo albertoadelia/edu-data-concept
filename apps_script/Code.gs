@@ -1,16 +1,16 @@
-/**
+﻿/**
  * EduData Concept - Apps Script backend (Web App)
  *
- * Funções:
- *  - autenticação simples contra a sheet "utilizadores";
- *  - sincronização das colecções na sheet "docs" (contrato compatível com o Go);
- *  - publicação de retratos (snapshots) JSON na pasta do Google Drive, para o
+ * FunÃ§Ãµes:
+ *  - autenticaÃ§Ã£o simples contra a sheet "utilizadores";
+ *  - sincronizaÃ§Ã£o das colecÃ§Ãµes na sheet "docs" (contrato compatÃ­vel com o Go);
+ *  - publicaÃ§Ã£o de retratos (snapshots) JSON na pasta do Google Drive, para o
  *    bootstrap dos computadores/distritos ler o mesmo layout que o backend Go;
- *  - validação de chave, colecção, ids e tamanho; carimbo `recebido` do
- *    servidor para o cursor de sincronização ser monotónico.
+ *  - validaÃ§Ã£o de chave, colecÃ§Ã£o, ids e tamanho; carimbo `recebido` do
+ *    servidor para o cursor de sincronizaÃ§Ã£o ser monotÃ³nico.
  *
- * Publicação: Implementar > Web App (Execute as Me / Anyone with link ou
- * domínio). POST JSON. Definir nas Propriedades do Script:
+ * PublicaÃ§Ã£o: Implementar > Web App (Execute as Me / Anyone with link ou
+ * domÃ­nio). POST JSON. Definir nas Propriedades do Script:
  *   CHAVE    (opcional) token partilhado exigido nos pedidos de escrita;
  *   PASTA_ID (opcional) id da pasta do Drive usada por publicarSnapshot.
  */
@@ -82,8 +82,8 @@ function validar_(req) {
   const chave = prop_('CHAVE');
   const op = String(req.op || '');
   const escrita = op === 'push' || op === 'publicar' || op === 'publicarSnapshot';
-  if (chave && escrita && String(req.chave || '') !== chave) return 'chave inválida';
-  if (escrita && req.colecao && !COLS[String(req.colecao)]) return 'coleção inválida';
+  if (chave && escrita && String(req.chave || '') !== chave) return 'chave invÃ¡lida';
+  if (escrita && req.colecao && !COLS[String(req.colecao)]) return 'coleÃ§Ã£o invÃ¡lida';
   return '';
 }
 
@@ -110,7 +110,7 @@ function handle_(req) {
     case 'publicarSnapshot': return publicarSnapshot_(req);
     case 'publicar': return publicar_(arg, req);
     case 'teste': return { ok: true, mensagem: 'Apps Script OK', chave: prop_('CHAVE') ? 'definida' : 'livre' };
-    default: return { ok: false, erro: 'operação desconhecida: ' + op };
+    default: return { ok: false, erro: 'operaÃ§Ã£o desconhecida: ' + op };
   }
 }
 
@@ -125,7 +125,7 @@ function tokenFor_(email) {
 function entrar_(req) {
   const email = String(req.email || '').trim().toLowerCase();
   const senha = String(req.senha || '');
-  if (!email || !senha) return { ok: false, erro: 'email e palavra-passe obrigatórios' };
+  if (!email || !senha) return { ok: false, erro: 'email e palavra-passe obrigatÃ³rios' };
   const sh = sheet_(SHEET_USERS, ['email', 'nome', 'perfil', 'dist', 'activo', 'sal', 'hash', 'token', 'papel']);
   const values = sh.getDataRange().getValues();
   const hdr = values.shift() || [];
@@ -143,7 +143,7 @@ function entrar_(req) {
     sh.getRange(i + 2, idx.token + 1).setValue(token);
     return { ok: true, email, nome: row[idx.nome] || '', perfil: row[idx.perfil], dist: row[idx.dist], papel: row[idx.papel] || '', token };
   }
-  return { ok: false, erro: 'Utilizador não encontrado.' };
+  return { ok: false, erro: 'Utilizador nÃ£o encontrado.' };
 }
 
 function contas_() {
@@ -208,8 +208,8 @@ function docsSheet_() {
   return sh;
 }
 
-// Carimbo de recepção monotónico (pode ser igual ou posterior, nunca anterior
-// ao último emitido) para o cursor `recebido` nunca andar para trás.
+// Carimbo de recepÃ§Ã£o monotÃ³nico (pode ser igual ou posterior, nunca anterior
+// ao Ãºltimo emitido) para o cursor `recebido` nunca andar para trÃ¡s.
 function recebido_() {
   const lock = LockService.getScriptLock();
   try { lock.waitLock(20000); } catch (e) { /* segue sem lock */ }
@@ -227,9 +227,9 @@ function recebido_() {
 
 function push_(colecao, arg, req) {
   const rows = Array.isArray(arg) ? arg : [];
-  if (!colecao) return { ok: false, erro: 'coleção em falta' };
-  if (!COLS[colecao]) return { ok: false, erro: 'coleção inválida' };
-  if (rows.length > MAX_DOCS) return { ok: false, erro: 'demasiados registos num só pedido' };
+  if (!colecao) return { ok: false, erro: 'coleÃ§Ã£o em falta' };
+  if (!COLS[colecao]) return { ok: false, erro: 'coleÃ§Ã£o invÃ¡lida' };
+  if (rows.length > MAX_DOCS) return { ok: false, erro: 'demasiados registos num sÃ³ pedido' };
 
   const lock = LockService.getScriptLock();
   try { lock.waitLock(30000); } catch (e) { return { ok: false, erro: 'servidor ocupado; tente de novo' }; }
@@ -247,7 +247,7 @@ function push_(colecao, arg, req) {
     const largura = sh.getLastColumn();
     rows.forEach((item) => {
       const docId = String(item.id || '');
-      if (!docId || docId.length > 200) { recusados.push({ id: docId, erro: 'id inválido' }); return; }
+      if (!docId || docId.length > 200) { recusados.push({ id: docId, erro: 'id invÃ¡lido' }); return; }
       const dados = item.dados || item.doc || item.v || {};
       let texto = JSON.stringify(dados);
       if (texto.length > MAX_BYTES) { recusados.push({ id: docId, erro: 'registo demasiado grande' }); return; }
@@ -441,7 +441,7 @@ function publicarSnapshot_(req) {
 }
 
 function publicar_(arg, req) {
-  // Marca de publicação (por ano) guardada como documento de config.
+  // Marca de publicaÃ§Ã£o (por ano) guardada como documento de config.
   const ano = arg && arg.ano;
   const sh = docsSheet_();
   const idx = indice_(sh);
@@ -462,3 +462,4 @@ function publicar_(arg, req) {
   sh.appendRow(line);
   return { ok: true };
 }
+
