@@ -1,0 +1,16 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "edudata",
+  "outputfilename": "edudataw",
+  "frontend:dir": "app",
+  "frontend:install": "",
+  "frontend:build": "",
+  "assetdir": "app",
+  "info": {
+    "companyName": "EduData Concept",
+    "productName": "EduData Concept",
+    "productVersion": "1.0.0",
+    "copyright": "EduData Concept",
+    "comments": "EduData Concept - versão Go/Wails 1.0.0"
+  }
+}
