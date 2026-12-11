@@ -1,4 +1,4 @@
-`�<!doctype html>
+<!doctype html>
 <html lang="pt-PT">
 <head>
 <meta charset="utf-8">
@@ -581,6 +581,146 @@ a.caminho:focus-visible, button.caminho:focus-visible { outline: 2px solid var(-
 .simb-linha { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .simb-rot { min-width: 9rem; font-weight: 600; font-size: 13px; }
 .mapas-seg.mapa-branco::after { content: 'em branco'; align-self: center; font-size: 12px; color: var(--muted); margin-left: 6px; }
 @media print { .ap-mapa .btn, .ap-mapa .status, .ap-mapa > .note { display: none !important; } .ap-tab input.ap-in { color: #000; } }
+
+/* ===== 1.36: barra superior própria, integrada no Windows 11 =====
+   A janela desktop é sem moldura (Wails): esta barra é o título da janela.
+   No browser os controlos de janela ficam escondidos e a barra continua igual. */
+:root { --top-h: 50px; --top-bg-1: #07563A; --top-bg-2: #043824; --top-hair: rgba(255,255,255,.16); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --top-bg-1: #0A1711; --top-bg-2: #050C08; --top-hair: rgba(255,255,255,.10); } }
+:root[data-theme="dark"] { --top-bg-1: #0A1711; --top-bg-2: #050C08; --top-hair: rgba(255,255,255,.10); }
+
+header.top {
+  background: linear-gradient(180deg, var(--top-bg-1) 0%, var(--top-bg-2) 100%);
+  border-bottom: 1px solid var(--top-hair);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 10px 24px -18px rgba(0,0,0,.65);
+  --wails-draggable: drag; -webkit-app-region: drag; app-region: drag;
+  user-select: none; -webkit-user-select: none;
+}
+header.top .top-in {
+  min-height: calc(var(--top-h) + env(titlebar-area-height, 0px));
+  gap: 8px; padding-block: 0;
+  padding-left: max(12px, env(titlebar-area-x, 0px), env(safe-area-inset-left, 0px));
+  padding-right: max(10px, env(safe-area-inset-right, 0px));
+}
+html.wails header.top .top-in { padding-right: 0; }
+header.top :is(button, a, input, select, textarea, [role="button"], #icones, #who, #winctl) {
+  --wails-draggable: no-drag; -webkit-app-region: no-drag; app-region: no-drag;
+}
+header.top .top-start { gap: 7px; }
+header.top .hamb {
+  width: 34px; height: 34px; border-radius: 7px; border-color: transparent; background: transparent;
+  transition: background .12s, border-color .12s, transform .06s;
+}
+header.top .hamb:hover { background: color-mix(in srgb, currentColor 12%, transparent); border-color: color-mix(in srgb, currentColor 8%, transparent); }
+header.top .hamb:active { background: color-mix(in srgb, currentColor 18%, transparent); transform: translateY(.5px); }
+header.top .brand { gap: 9px; padding: 0 2px; }
+header.top .brand-mark {
+  width: 30px; height: 30px; border-radius: 8px;
+  background: linear-gradient(145deg, color-mix(in srgb, currentColor 19%, transparent), color-mix(in srgb, currentColor 7%, transparent));
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+}
+header.top .brand-mark img { width: 22px; height: 22px; }
+header.top .brand b { font-family: var(--f-ui); font-size: 14.5px; font-weight: 650; letter-spacing: .005em; }
+header.top .brand small { margin-top: 1px; font-size: 9.5px; letter-spacing: .09em; opacity: .7; }
+header.top .top-sep { height: 20px; margin: 0 4px; background: color-mix(in srgb, currentColor 18%, transparent); }
+header.top .icones { gap: 2px; }
+header.top .ib {
+  min-width: 34px; height: 34px; padding: 0 7px; border-radius: 7px;
+  transition: background .12s, border-color .12s, transform .06s;
+}
+header.top .ib svg { width: 18px; height: 18px; }
+header.top .ib:hover { background: color-mix(in srgb, currentColor 11%, transparent); border-color: color-mix(in srgb, currentColor 9%, transparent); }
+header.top .ib:active { background: color-mix(in srgb, currentColor 17%, transparent); transform: scale(.96); }
+header.top .ib .badge {
+  top: 2px; right: 2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+  background: #C42B1C; font: 650 9.5px/16px var(--f-ui); box-shadow: 0 0 0 2px var(--top-bg-2);
+}
+header.top #ib-online .badge { background: #0F7B4F; }
+header.top .ib:focus-visible, header.top .wc:focus-visible, header.top .hamb:focus-visible, header.top .conta:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 85%, #fff); outline-offset: 1px;
+}
+header.top .who { gap: 6px; margin-right: 4px; }
+header.top .top-end { align-self: stretch; }
+header.top .conta {
+  height: 34px; border-radius: 8px; padding: 0 8px 0 3px; gap: 8px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  transition: background .12s, border-color .12s;
+}
+header.top .conta:hover { background: color-mix(in srgb, currentColor 14%, transparent); border-color: color-mix(in srgb, currentColor 22%, transparent); }
+header.top .conta .av { width: 28px; height: 28px; border-radius: 6px; font-size: 11px; }
+header.top .conta b { font-size: 12px; }
+header.top .conta small { font-size: 10px; opacity: .72; }
+
+/* controlos da janela (só na janela nativa Wails) */
+.winctl { display: none; align-self: stretch; align-items: stretch; margin-left: 2px; }
+html.wails .winctl { display: inline-flex; }
+.winctl[hidden] { display: none !important; }
+/* no ecrã de entrada a barra some: fica só uma faixa arrastável com os controlos */
+html.wails body.sem-sessao header.top {
+  display: block; position: fixed; inset: 0 0 auto 0; z-index: 40;
+  background: transparent; border: 0; box-shadow: none; height: var(--top-h); color: var(--ink);
+}
+html.wails body.sem-sessao header.top .top-start,
+html.wails body.sem-sessao header.top .top-sp,
+html.wails body.sem-sessao header.top .icones,
+html.wails body.sem-sessao header.top .top-sep,
+html.wails body.sem-sessao header.top .who,
+html.wails body.sem-sessao header.top .faixa { display: none; }
+html.wails body.sem-sessao header.top .top-in { justify-content: flex-end; padding: 0; min-height: var(--top-h); }
+html.wails body.sem-sessao header.top .winctl { display: inline-flex; }
+.wc {
+  width: 44px; min-width: 44px; height: 100%; padding: 0; border: 0; border-radius: 0;
+  display: inline-grid; place-items: center; background: transparent; color: inherit; cursor: default;
+  transition: background .1s, color .1s;
+}
+.wc:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.wc:active { background: color-mix(in srgb, currentColor 20%, transparent); }
+.wc.fechar:hover { background: #C42B1C; color: #fff; }
+.wc.fechar:active { background: #B02418; color: #fff; }
+.ico-rest { display: none; }
+html.janela-max .ico-max { display: none; }
+html.janela-max .ico-rest { display: block; }
+
+@media (max-width: 1100px) { header.top .brand b { font-size: 14px; } }
+@media (max-width: 900px) {
+  header.top .conta .conta-txt { display: none; }
+  header.top .conta { padding-right: 4px; }
+  header.top .wc { width: 40px; min-width: 40px; }
+}
+@media (forced-colors: active) {
+  header.top { background: Canvas; color: CanvasText; border-bottom: 1px solid CanvasText; }
+  .wc { border-left: 1px solid CanvasText; }
+  .wc.fechar:hover { background: Highlight; color: HighlightText; }
+}
+/* ---------------- assistente Gemini ---------------- */
+.ia-fab { position: fixed; right: 20px; bottom: 20px; z-index: 94; width: 52px; height: 52px; border-radius: 26px; background: var(--brand); color: #fff; border: 0; box-shadow: 0 10px 30px rgba(0,0,0,.3); display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform .2s, box-shadow .2s; }
+.ia-fab:hover { transform: scale(1.06); box-shadow: 0 14px 36px rgba(0,0,0,.38); }
+.ia-fab svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ia-modal { position: fixed; inset: 0; background: rgba(10,20,22,.5); display: flex; align-items: center; justify-content: center; z-index: 95; padding: 16px; }
+.ia-janela { background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; width: min(56rem, 100%); height: min(46rem, calc(100vh - 32px)); display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 30px 80px rgba(0,0,0,.35); }
+.ia-cab { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--soft); }
+.ia-marca { width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: var(--brand); color: #fff; flex: none; }
+.ia-cab b { font-size: 15px; } .ia-cab small { color: var(--muted); display: block; font-size: 11px; }
+.ia-corpo { flex: 1; display: flex; min-height: 0; }
+.ia-lado { width: 16rem; flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 10px; gap: 8px; overflow: auto; background: color-mix(in srgb, var(--soft) 60%, var(--panel)); }
+.ia-fio { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ia-msg { max-width: min(42rem, 92%); padding: 9px 12px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-size: 13.5px; }
+.ia-msg.eu { align-self: flex-end; background: var(--brand); color: var(--brand-ink); border-bottom-right-radius: 4px; }
+.ia-msg.bot { align-self: flex-start; background: var(--soft); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.ia-msg.sis { align-self: center; background: transparent; border: 1px dashed var(--line); color: var(--muted); font-size: 12px; max-width: 90%; }
+.ia-msg .ia-quem { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; opacity: .7; margin-bottom: 3px; }
+.ia-esc { border-top: 1px solid var(--line); padding: 10px; display: flex; gap: 8px; align-items: flex-end; }
+.ia-esc textarea { flex: 1; resize: vertical; min-height: 44px; max-height: 140px; font: inherit; padding: 9px 10px; border: 1px solid var(--input-line); border-radius: 10px; background: var(--input); color: var(--ink); }
+.ia-acoes { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border-top: 1px solid var(--line); }
+.ia-lado .btn { justify-content: flex-start; text-align: left; }
+.ia-agente { display: flex; flex-direction: column; gap: 2px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); cursor: pointer; text-align: left; font: inherit; color: var(--ink); }
+.ia-agente[aria-pressed="true"] { border-color: var(--brand); box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 18%, transparent); }
+.ia-agente b { font-size: 12.5px; } .ia-agente small { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.ia-cfg { padding: 14px 16px; overflow: auto; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.ia-cfg h3 { margin: 4px 0 0; font-size: 14px; }
+@media (max-width: 780px) { .ia-lado { display: none; } .ia-janela { height: calc(100vh - 20px); } }
 </style>
 
 </head>
@@ -617,6 +757,7 @@ a.caminho:focus-visible, button.caminho:focus-visible { outline: 2px solid var(-
       <div class="side-pe" id="side-pe">Estatísticas da Educação · Província de Tete</div>
     </nav>
     <main id="view"><div class="loading">A carregar os dados das escolas…</div></main>
+    <button class="ia-fab" id="ia-fab" title="Assistente Gemini (perguntar)" aria-label="Assistente Gemini" onclick="abrirAssistenteIA()"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-9 9 9 9 0 0 0 9 9 9 9 0 0 0 9-9 9 9 0 0 0-9-9z"/><path d="m9 12 2 2 4-4"/></svg></button>
 </div>
 <script src="lib/d3.min.js"></script>
 <script src="lib/xlsx-estilo.js"></script>
