@@ -3480,7 +3480,7 @@ const ehSuperDistrito = () => contaPrincipal(S.sessao);
 const nomePerfil = (u) => (u.perfil === 3 ? (+u.dist ? (contaPrincipal(u) ? 'Administrador Principal do Distrito (SDEJT)' : 'Administrador Distrital (SDEJT)') : 'Administrador Provincial (DPE)') : (PERFIS.find((p) => p[0] === u.perfil) || [0, ''])[1]);
 const LEVS = [['marco', 'Escolas – 3 de Março'], ['fim', 'Escolas – Fim do ano'], ['alfa_marco', 'Alfabetização – Março'], ['alfa_fim', 'Alfabetização – Fim do ano']];
 // cada registo guarda também o computador, o endereço IP local e (quando a DPE o conhece) o IP público visto pelo servidor
-async function registar(accao, extra = {}) { if (!DESKTOP) return; try {
+async function registar(accao, extra = {}) { try {
   if (!S.infoMaq) { try { S.infoMaq = await window.educstat.info(); } catch { S.infoMaq = {}; } }
   const ipPub = (S.online || []).find((x) => x.maquina && x.maquina === S.infoMaq.maquina)?.ip || null;
   await S.db.doc(`registo/${Date.now()}_${Math.random().toString(36).slice(2, 7)}`).set({ em: new Date().toISOString(), por: S.sessao?.utilizador || null, accao, maquina: S.infoMaq.maquina || null, ip: (S.infoMaq.ips || [])[0] || null, ipPublico: ipPub, local: S.sessao?.local || null, dist: +(S.sessao?.dist || S.inst?.dist || 0) || null, ...extra }); } catch {} }
@@ -3827,19 +3827,156 @@ VIEWS.admin = async (v) => {
       h('div', { class: 'card' }, h('h2', { text: 'Cópias de segurança' }), h('p', { class: 'note', text: 'A cópia inclui todos os mapas introduzidos, escolas, centros, utilizadores e configurações. Faça uma cópia antes de grandes importações e no fim de cada levantamento.' }),
         h('div', { class: 'row' }, h('button', { class: 'btn primary', text: 'Fazer cópia de segurança', onclick: backup }), h('button', { class: 'btn', text: 'Validar cópia', title: 'Verifica se a cópia mais recente é legível e compara os números com os dados actuais', onclick: validarCopia }), h('button', { class: 'btn warn', text: 'Restaurar uma cópia…', onclick: () => restore() })), msg),
       await cartaoCopiasAuto(restore), cartaoRecuperar(info), ehDPE() && S.sessao?.perfil === 3 && !S.sessao?.raiz ? cartaoReporSistema() : null,
+      await cartaoExportarTudo(), await cartaoPrivacidade(),
       h('p', { class: 'note', text: `Versão ${info.versao} · computador ${info.maquina}` }));
   } else {
-    // um utilizador de distrito (mesmo num computador da DPE) só vê a actividade do seu distrito; a da conta de supervisão não aparece a ninguém
-    const q0 = await S.db.collection('registo').orderBy('em', 'desc').limit(3000).get(); const meuDR = +(S.sessao?.dist || 0);
-    const usD = meuDR ? new Set((await S.db.collection('utilizadores').get()).docs.map((d) => d.data()).filter((u) => +u.dist === meuDR).map((u) => u.utilizador)) : null;
-    const raizes = new Set((await S.db.collection('utilizadores').get()).docs.map((d) => d.data()).filter((u) => u.raiz).map((u) => u.utilizador));
-    const q = { docs: q0.docs.filter((d) => { const r = d.data(); if (!S.sessao?.raiz && raizes.has(r.por)) return false; if (!meuDR) return true; return +r.dist === meuDR || usD.has(r.por); }).slice(0, 300) };
-    body.append(h('div', { class: 'card' }, h('h2', { text: 'Registo de Actividade' }), h('div', { class: 'tw tall' }, h('table', {}, h('thead', {}, h('tr', {}, ['Quando', 'Utilizador', 'Acção', 'Detalhe', 'Computador', 'IP local', 'IP público', 'Local de trabalho'].map((t) => h('th', { class: 'l', text: t })))),
-      h('tbody', {}, q.docs.map((d) => d.data()).map((r) => h('tr', {}, h('td', { class: 'l', text: new Date(r.em).toLocaleString('pt-PT') }), h('td', { class: 'l', text: r.por || '' }), h('td', { class: 'l', text: r.accao }),
-        h('td', { class: 'l', text: [r.ano, r.esc && (S.esc.get(r.esc)?.nome || r.esc), r.cen && (S.cen?.get(r.cen)?.nome || r.cen), r.alvo, r.n != null ? r.n + ' registos' : '', r.novos != null ? `${r.novos} novos, ${r.actual} actualizados` : '', r.lev].filter(Boolean).join(' · ') }),
-        h('td', { class: 'l', text: r.maquina || '' }), h('td', { class: 'l mono', text: r.ip || '' }), h('td', { class: 'l mono', text: r.ipPublico || '' }), h('td', { class: 'l', text: r.local || '' }))))))));
+    body.append(await vistaActividade(body));
   }
 };
+
+// Registo de Actividade: pesquisa, filtros, paginação e exportação, com a
+// consulta feita no servidor (o âmbito do distrito é aplicado lá). Sem
+// servidor (WASM), usa a leitura local como antes.
+async function vistaActividade(body) {
+  const st = S.actVista ||= { q: '', por: '', dist: '', de: '', ate: '', pagina: 0, n: 100 };
+  const card = h('div', { class: 'card' });
+  const desenharLocal = async () => {
+    card.replaceChildren(h('h2', { text: 'Registo de Actividade' }));
+    const q0 = await S.db.collection('registo').orderBy('em', 'desc').limit(3000).get();
+    const meuDR = +(S.sessao?.dist || 0);
+    const usD = meuDR ? new Set((await S.db.collection('utilizadores').get()).docs.map((d) => d.data()).filter((u) => +u.dist === meuDR).map((u) => u.utilizador)) : null;
+    const raizes = new Set((await S.db.collection('utilizadores').get()).docs.map((d) => d.data()).filter((u) => u.raiz).map((u) => u.utilizador));
+    const docs = q0.docs.filter((d) => { const r = d.data(); if (!S.sessao?.raiz && raizes.has(r.por)) return false; if (!meuDR) return true; return +r.dist === meuDR || usD.has(r.por); }).slice(0, 300);
+    card.append(h('p', { class: 'note', text: 'Consulta local (versão sem servidor): últimas 300 acções, sem pesquisa nem exportação.' }));
+    const cab = ['Quando', 'Utilizador', 'Acção', 'Detalhe', 'Computador', 'IP local', 'IP público', 'Local de trabalho'].map((t) => h('th', { class: 'l', text: t }));
+    const linhasT = docs.map((d) => d.data()).map((r) => {
+      const det = [r.ano, r.esc && (S.esc.get(r.esc)?.nome || r.esc), r.cen && (S.cen?.get(r.cen)?.nome || r.cen), r.alvo, r.n != null ? r.n + ' registos' : '', r.lev].filter(Boolean).join(' · ');
+      return h('tr', {},
+        h('td', { class: 'l', text: new Date(r.em).toLocaleString('pt-PT') }),
+        h('td', { class: 'l', text: r.por || '' }),
+        h('td', { class: 'l', text: r.accao }),
+        h('td', { class: 'l', text: det }),
+        h('td', { class: 'l', text: r.maquina || '' }),
+        h('td', { class: 'l mono', text: r.ip || '' }),
+        h('td', { class: 'l mono', text: r.ipPublico || '' }),
+        h('td', { class: 'l', text: r.local || '' }));
+    });
+    card.append(h('div', { class: 'tw tall' }, h('table', {}, h('thead', {}, h('tr', {}, cab)), h('tbody', {}, linhasT))));
+  };
+  const linhasDe = (r) => (r.linhas || []).map((l) => {
+    const det = [l.dados?.ficheiro, l.dados?.versao, l.dados?.utilizador, l.dados?.nome, l.dados?.n != null ? l.dados.n + ' registos' : '', l.dados?.coleccoes != null ? l.dados.coleccoes + ' colecções' : '', l.dados?.perfil != null ? 'perfil ' + l.dados.perfil : '', l.dados?.dist ? 'distrito ' + l.dados.dist : ''].filter(Boolean).join(' · ');
+    return h('tr', {}, h('td', { class: 'l', text: new Date(l.em).toLocaleString('pt-PT') }), h('td', { class: 'l', text: l.por || '' }), h('td', { class: 'l', text: l.accao || '' }),
+      h('td', { class: 'l', text: det }), h('td', { class: 'l', text: l.maquina || '' }), h('td', { class: 'l mono', text: l.ip || '' }), h('td', { class: 'l', text: l.dist ? String(l.dist) : '' }));
+  });
+  const desenhar = async () => {
+    card.replaceChildren(h('h2', { text: 'Registo de Actividade' }), h('p', { class: 'note', text: 'A ler…' }));
+    let r;
+    try {
+      r = await window.educstat.actConsulta({ q: st.q, por: st.por, dist: st.dist, de: st.de, ate: st.ate, pagina: st.pagina, n: st.n });
+      if (r?.ok !== true) throw new Error(r?.erro || 'sem consulta no servidor');
+    } catch (e) { await desenharLocal(); return; }
+    const paginas = Math.max(1, Math.ceil((r.total || 0) / (r.n || st.n)));
+    if (st.pagina >= paginas) { st.pagina = paginas - 1; return desenhar(); }
+    const q = h('input', { type: 'search', placeholder: 'Pesquisar em tudo (acção, detalhe, utilizador…)', value: st.q, style: 'min-width:14rem;flex:1' });
+    const por = h('input', { type: 'text', placeholder: 'Utilizador', value: st.por, style: 'width:10rem' });
+    const dist = h('input', { type: 'text', placeholder: 'Distrito', value: st.dist, style: 'width:7rem' });
+    const de = h('input', { type: 'date', value: st.de });
+    const ate = h('input', { type: 'date', value: st.ate });
+    const n = h('select', {}, [50, 100, 200, 500].map((x) => h('option', { value: x, text: x + '/página', selected: x === st.n })));
+    const aplicar = () => { st.q = q.value; st.por = por.value.trim(); st.dist = dist.value.trim(); st.de = de.value; st.ate = ate.value; st.pagina = 0; desenhar(); };
+    [q, por, dist].forEach((i) => { i.onkeydown = (e) => { if (e.key === 'Enter') aplicar(); }; });
+    const chips = (r.accoes || []).map((a) => h('button', { class: 'pill', type: 'button', title: 'Filtrar por esta acção', text: `${a.accao} (${a.n})`, onclick: () => { st.q = a.accao; q.value = st.q; st.pagina = 0; desenhar(); } }));
+    const exportar = async (formato) => {
+      const x = await window.educstat.actExportar({ q: st.q, por: st.por, dist: st.dist, de: st.de, ate: st.ate, formato });
+      if (x?.ok) { try { await S.downloads.save({ filename: x.nome, data: formato === 'json' ? JSON.stringify(x.json) : x.csv }); toast('Exportação guardada.'); } catch { toast('Não foi possível guardar a exportação.'); } }
+      else toast(x?.erro || 'Não foi possível exportar.');
+    };
+    card.replaceChildren(
+      h('h2', { text: 'Registo de Actividade' }),
+      h('p', { class: 'note', style: 'white-space:normal', text: 'Tudo o que se passa no sistema, incluindo os eventos do servidor (entradas, importações, cópias, configurações). O registo só se acrescenta e não é podado: a informação antiga continua disponível. Dados pessoais e chaves aparecem mascarados.' }),
+      h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;align-items:flex-end' }, q, por, dist, h('label', { class: 'f' }, h('span', {}, 'De'), de), h('label', { class: 'f' }, h('span', {}, 'Até'), ate), n,
+        h('button', { class: 'btn', type: 'button', text: 'Filtrar', onclick: aplicar }),
+        h('button', { class: 'btn', type: 'button', text: 'Exportar CSV', onclick: () => exportar('csv') }),
+        h('button', { class: 'btn', type: 'button', text: 'Exportar JSON', onclick: () => exportar('json') })),
+      (chips.length ? h('div', { class: 'row', style: 'flex-wrap:wrap;gap:6px' }, h('span', { class: 'note', text: 'Acções mais frequentes neste filtro:' }), ...chips) : null),
+      h('p', { class: 'note', text: `${NF.format(r.total || 0)} linha(s) com estes filtros · a mostrar ${(r.total ? st.pagina * st.n + 1 : 0)}–${Math.min((st.pagina + 1) * st.n, r.total || 0)} · página ${st.pagina + 1} de ${paginas}` }),
+      h('div', { class: 'tw tall' }, h('table', {}, h('thead', {}, h('tr', {}, ['Quando', 'Utilizador', 'Acção', 'Detalhe', 'Computador', 'IP', 'Distrito'].map((t) => h('th', { class: 'l', text: t })))),
+        h('tbody', {}, linhasDe(r)))),
+      h('div', { class: 'row between', style: 'margin-top:8px' },
+        h('button', { class: 'btn', type: 'button', text: '← Anteriores', disabled: st.pagina === 0, onclick: () => { st.pagina--; desenhar(); } }),
+        h('button', { class: 'btn', type: 'button', text: 'Seguintes →', disabled: st.pagina + 1 >= paginas, onclick: () => { st.pagina++; desenhar(); } })));
+  };
+  await desenhar();
+  return card;
+}
+
+// Exportar todos os dados: cada colecção numa folha do Excel + um JSON
+// completo (fichas, escolas, alfabetização, centros, utilizadores, configuração,
+// registo de actividade, mensagens, população de referência e conflitos).
+async function exportarTudo(formato) {
+  const cols = ['fichas', 'resumo', 'escolas', 'alfa', 'centros', 'utilizadores', 'config', 'registo', 'mensagens', 'populacao', 'conflitos'];
+  const dados = {}; let n = 0;
+  for (const c of cols) {
+    const obj = {};
+    try { const m = await S.db.collection(c).get(); for (const d of m.docs) { obj[d.id] = d.data(); n++; } } catch {}
+    dados[c] = obj;
+  }
+  const dia = new Date().toISOString().slice(0, 10);
+  if (formato === 'json') {
+    await S.downloads.save({ filename: `EduData_dados_${dia}.json`, data: JSON.stringify({ tipo: 'educstat-exporto', criado: new Date().toISOString(), dados }) });
+    await registar('dados exportados (JSON)', { n });
+    toast(`${NF.format(n)} registos exportados em JSON.`); return;
+  }
+  const wb = XLSX.utils.book_new();
+  for (const c of cols) {
+    const obj = dados[c] || {};
+    const linhas = Object.entries(obj).map(([id, v]) => { const x = { id }; for (const [k, val] of Object.entries(v || {})) x[k] = (val && typeof val === 'object') ? JSON.stringify(val) : val; return x; });
+    const ws = XLSX.utils.json_to_sheet(linhas.length ? linhas : [{ id: '' }]);
+    XLSX.utils.book_append_sheet(wb, ws, c.replace(/[^A-Za-z0-9_]/g, '').slice(0, 31) || 'col');
+  }
+  wb.Props = { Title: 'EduData Concept — exportação completa', Author: 'Alberto Adélia Manhice', Subject: 'Exportação de todos os dados do sistema', Category: 'Estatística da Educação' };
+  await S.downloads.save({ filename: `EduData_dados_${dia}.xlsx`, data: new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })]) });
+  await registar('dados exportados (Excel)', { n });
+  toast(`${NF.format(n)} registos exportados em Excel (uma folha por colecção).`);
+}
+
+async function cartaoExportarTudo() {
+  const msg = h('p', { class: 'note', style: 'white-space:normal;margin:0' });
+  return h('div', { class: 'card' }, h('h2', { text: 'Exportar todos os dados' }),
+    h('p', { class: 'note', style: 'white-space:normal', text: 'Escreve tudo o que está no sistema — mapas de escola e de alfabetização, cadastro, utilizadores, configuração e registo de actividade — num ficheiro Excel com uma folha por colecção, e um JSON completo para reimportar ou arquivar. Em bases grandes pode demorar um pouco.' }),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn primary', type: 'button', text: 'Exportar tudo (Excel)', onclick: async () => { msg.textContent = 'A preparar o Excel…'; try { await exportarTudo('xlsx'); msg.textContent = ''; } catch (e) { msg.textContent = 'Falhou: ' + (e.message || e); } } }),
+      h('button', { class: 'btn', type: 'button', text: 'Exportar tudo (JSON)', onclick: async () => { msg.textContent = 'A preparar o JSON…'; try { await exportarTudo('json'); msg.textContent = ''; } catch (e) { msg.textContent = 'Falhou: ' + (e.message || e); } } })),
+    msg);
+}
+
+// Cartão do modo «sem dados guardados»: para computadores onde os dados
+// educacionais não podem ficar em disco. A informação é puxada do servidor ao
+// entrar e apagada deste computador ao sair; as cópias automáticas ficam
+// desligadas (a cópia manual, feita de propósito, continua disponível).
+async function cartaoPrivacidade() {
+  let est = { semGuarda: false };
+  try { est = await window.educstat.privacidade('estado') || est; } catch {}
+  const sw = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(est.semGuarda), 'aria-label': 'Modo sem dados guardados' });
+  const det = h('small', { style: 'display:block;color:var(--muted)' });
+  const pinta = (v) => {
+    sw.setAttribute('aria-checked', String(v));
+    det.textContent = v
+      ? 'Activo: os dados são puxados do servidor ao entrar e APAGADOS deste computador ao sair. As cópias automáticas ficam desligadas; a cópia manual continua disponível.'
+      : 'Inactivo: os dados ficam guardados neste computador (com cópias automáticas). Active se os dados sensíveis não podem ficar no disco.';
+  };
+  pinta(est.semGuarda);
+  sw.onclick = async () => {
+    const novo = sw.getAttribute('aria-checked') !== 'true';
+    if (novo && !(await confirmBox('Activar o modo «sem dados guardados»? A partir de agora os dados são apagados deste computador sempre que sair do sistema, e as cópias automáticas ficam desligadas. Pode desactivar mais tarde.', 'Activar'))) return;
+    const r = await window.educstat.privacidade('definir', { semGuarda: novo }).catch((e) => ({ ok: false, erro: e.message }));
+    if (r?.ok) { pinta(r.semGuarda); toast(r.semGuarda ? 'Modo sem dados guardados activado.' : 'Modo sem dados guardados desactivado.'); }
+    else toast(r?.erro || 'Não foi possível gravar a opção.');
+  };
+  return h('div', { class: 'card' }, h('h2', { text: 'Modo sem dados guardados (privacidade)' }),
+    h('p', { class: 'note', style: 'white-space:normal', text: 'Para computadores partilhados ou onde os dados educacionais não podem ficar em disco. O programa só traz consigo o estilo e as tabelas de referência públicas (códigos, projecções do INE, contornos de países); nada de escolas, mapas ou utilizadores.' }),
+    h('div', { class: 'sug-tog' }, sw, h('div', {}, h('b', { text: 'Apagar os dados deste computador ao sair' }), det)));
+}
 
 // =====================================================================
 // AJUDA
@@ -6935,7 +7072,7 @@ if (typeof TEMAS_REL !== 'undefined' && Array.isArray(TEMAS_REL)) {
     if (!ehDPE()) return;
     body.append(h('details', { class: 'card' }, h('summary', { text: 'PESD — Programa de Ensino Secundário à Distância (em preparação)' }),
       h('p', { class: 'note', text: 'Espaço reservado para a base do PESD. No futuro, importa-se aqui a compilação dos dados do PESD desde o primeiro ano, para somar aos totais dos distritos e da província. Por agora fica vazio, à espera dessa base.' }),
-      h('button', { class: 'btn', disabled: true, text: 'Importar a base do PESD (em breve)' })));
+      h('button', { class: 'btn', text: 'Importar a base do PESD (Access)…', title: 'Lê uma base .mdb/.accdb do EducStat e mostra a pré-visualização antes de gravar', onclick: () => { S.adm = { tab: 'access' }; S.accDaBase = true; location.hash = '#admin'; } })));
   };
 }
 
@@ -8492,7 +8629,7 @@ abrirSugestaoDlg = function () {
   };
   const recebido = () => {
     const chk = h('div', { class: 'chk' }); chk.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
-    const passos = st.via === 'servidor' ? [['Recebemos a mensagem', `Já está na plataforma da DPE${st.nAnx ? `, com ${st.nAnx} anexo(s)` : ''}, guardada com ligação segura.`], ['A equipa analisa', 'A DPE Tete lê cada sugestão, marca o estado (lida, em curso, resolvida) e encaminha-a.'], ['Respondemos', st.mail ? `A resposta chega a ${st.mail} ou em Mensagens.` : 'A resposta aparece em Mensagens, neste programa.']] : st.via === 'github' ? [['Abrimos o GitHub', 'A mensagem abriu já preenchida: reveja e carregue em “Submit”.'], ['A equipa analisa', 'A DPE lê cada pedido e marca-o (sugestão, problema, prioridade).'], ['Acompanhe', 'As respostas e as versões novas aparecem em “O que há de novo”.']]
+    const passos = st.via === 'servidor' ? [['Recebemos a mensagem', `Já está no script da DPE${st.nAnx ? `, com ${st.nAnx} anexo(s) na pasta do Google Drive` : ''}, e a DPE recebe o aviso por e-mail no endereço configurado.`], ['A equipa analisa', 'A DPE Tete lê cada sugestão na folha do script, marca o estado (lida, em curso, resolvida) e encaminha-a.'], ['Respondemos', st.mail ? `A resposta chega a ${st.mail} ou em Mensagens.` : 'A resposta aparece em Mensagens, neste programa.']] : st.via === 'github' ? [['Abrimos o GitHub', 'A mensagem abriu já preenchida: reveja e carregue em “Submit”.'], ['A equipa analisa', 'A DPE lê cada pedido e marca-o (sugestão, problema, prioridade).'], ['Acompanhe', 'As respostas e as versões novas aparecem em “O que há de novo”.']]
       : [['Recebemos a mensagem', st.online ? 'Já está no servidor da DPE, cifrada.' : 'Ficou guardada neste computador e segue na próxima sincronização com internet.'], ['A equipa analisa', 'A DPE Tete lê cada mensagem e encaminha-a para quem a pode tratar.'], ['Respondemos', st.mail ? `A resposta chega a ${st.mail} ou em Mensagens.` : 'A resposta aparece em Mensagens, neste programa.']];
     caixa.replaceChildren(h('div', { class: 'sug-ok' }, chk, h('h2', { id: 'sg-t', style: 'margin:0', text: 'Recebemos!' }),
       h('p', { style: 'margin:0;max-width:30rem;white-space:normal', text: st.via === 'github' ? 'Obrigado. A página do GitHub abriu no navegador com a sua mensagem.' : `Obrigado${st.nome ? ', ' + st.nome.split(' ')[0] : ''}. A sua mensagem foi enviada à equipa da DPE Tete.` }),
@@ -11008,7 +11145,7 @@ async function cartaoSugestoesPlataforma() {
     corpo.replaceChildren(...r.lista.map((x) => { const est = h('select', {}, ['nova', 'lida', 'em curso', 'resolvida', 'recusada'].map((e) => h('option', { value: e, text: e, selected: e === x.estado }))); const resp = h('textarea', { rows: 2, maxlength: 4000, placeholder: 'Resposta (opcional)', style: 'width:100%' }); resp.value = x.resposta || '';
       return h('details', { class: 'sub', style: 'margin:6px 0' }, h('summary', { text: `${new Date(x.em).toLocaleString('pt-PT')} · ${CAT[x.categoria] || x.categoria} · ${x.nome || '—'}${x.dist ? ' · ' + distName(x.dist) : ''} · ${x.estado}${x.anexos?.length ? ` · ${x.anexos.length} anexo(s)` : ''}` }),
         h('p', { style: 'white-space:pre-wrap', text: x.texto }), h('p', { class: 'note', text: [x.email ? 'E-mail: ' + x.email : '', x.ecra ? 'Ecrã: ' + x.ecra : '', x.versao ? 'Versão: ' + x.versao : '', x.so || ''].filter(Boolean).join(' · ') }),
-        x.anexos?.length ? h('div', { class: 'row', style: 'flex-wrap:wrap;gap:6px' }, x.anexos.map((a) => h('button', { class: 'btn sm', text: `${a.nome} (${Math.max(1, Math.round(a.tam / 1024))} KB)`, onclick: async () => { const q = await window.educstat.sugestoes('anexo', { caminho: a.caminho }); if (!q?.ok && q?.erro !== 'cancelado') toast('Não foi possível abrir o anexo: ' + (q?.erro || '')); } }))) : null,
+        x.anexos?.length ? h('div', { class: 'row', style: 'flex-wrap:wrap;gap:6px' }, x.anexos.map((a) => h('button', { class: 'btn sm', text: `${a.nome} (${Math.max(1, Math.round(a.tam / 1024))} KB)`, onclick: async () => { if (a.url) { try { window.open(a.url, '_blank', 'noopener'); } catch {} return; } const q = await window.educstat.sugestoes('anexo', { caminho: a.caminho }); if (!q?.ok && q?.erro !== 'cancelado') toast('Não foi possível abrir o anexo: ' + (q?.erro || '')); } }))) : null,
         h('div', { class: 'row', style: 'gap:8px;align-items:flex-end' }, h('label', { class: 'f' }, 'Estado', est), h('label', { class: 'f', style: 'flex:1' }, 'Resposta', resp), h('button', { class: 'btn primary', text: 'Gravar', onclick: async () => { const q = await window.educstat.sugestoes('responder', { id: x.id, estado: est.value, resposta: resp.value.trim() || null }); toast(q?.ok ? 'Gravado no servidor.' : 'Não foi possível gravar: ' + (q?.erro || '')); } }))); }));
   } }), corpo);
   return box;
@@ -11142,7 +11279,7 @@ function iaMontar() {
   const marca = h('span', { class: 'ia-marca', 'aria-hidden': 'true' }); marca.innerHTML = ICON.ia;
   const cab = h('div', { class: 'ia-cab' },
     marca,
-    h('div', { style: 'flex:1;min-width:0' }, h('b', { text: 'Assistente EduData' }), h('small', { text: (est.temChave ? 'Gemini · ' + (est.modelo || '') : 'Falta configurar a chave do Gemini') + ' · não altera dados' })),
+    h('div', { style: 'flex:1;min-width:0' }, h('b', { text: 'Assistente EduData' }), h('small', { text: (est.temChave ? fornNomeIA(est) + ' · ' + (est.modelo || '') : 'Falta configurar a chave do assistente') + ' · não altera dados' })),
     h('button', { class: 'btn sm', type: 'button', title: 'Configurar a chave, o modelo e os agentes', text: '⚙', onclick: () => { IA.cfg = !IA.cfg; IA.cfgMsg = null; IA.agentesCustom = (IA.agentesCustom || []).length ? IA.agentesCustom : (est.agentes || []).filter((a) => a.personalizado).map((a) => ({ id: a.id, nome: a.nome || '', descricao: a.descricao || '', instrucoes: a.instrucoes || '', contexto: a.contexto !== false })); iaMontar(); } }),
     fechar);
 
@@ -11174,11 +11311,11 @@ function iaCorpoChat() {
     h('hr', { style: 'border:0;border-top:1px solid var(--line);width:100%' }),
     h('button', { class: 'btn sm', type: 'button', text: 'Nova conversa', onclick: async () => { IA.msgs = []; iaGravarHistorico(); iaMontar(); } }),
     h('button', { class: 'btn sm', type: 'button', text: 'Configurar a chave e agentes', onclick: () => { IA.cfg = true; IA.cfgMsg = null; iaMontar(); } }),
-    h('p', { class: 'note', style: 'margin:4px 0 0;font-size:11px', text: 'O assistente lê apenas um resumo com contagens. As perguntas são enviadas ao Google Gemini. Não escreva palavras-passe nem dados pessoais.' }));
+    h('p', { class: 'note', style: 'margin:4px 0 0;font-size:11px', text: 'O assistente lê apenas um resumo com contagens. As perguntas são enviadas ao serviço de IA configurado pelo administrador. Não escreva palavras-passe nem dados pessoais.' }));
 
   const fio = h('div', { class: 'ia-fio' });
   if (!est.temChave) {
-    fio.append(h('div', { class: 'ia-msg sis' }, h('b', { text: 'Falta a chave gratuita do Gemini. ' }), h('span', { text: 'Obtenha uma em aistudio.google.com/apikey (com uma conta Google) e cole-a aqui; fica guardada no servidor e segue para o Google Drive com as restantes definições.' }),
+    fio.append(h('div', { class: 'ia-msg sis' }, h('b', { text: 'Falta a chave do assistente. ' }), h('span', { text: 'O administrador escolhe o fornecedor (Google Gemini, um serviço compatível com OpenAI ou Anthropic), cola a chave e testa a ligação. A chave fica guardada só neste computador.' }),
       h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:8px' }, h('button', { class: 'btn sm primary', type: 'button', text: 'Configurar agora', onclick: () => { IA.cfg = true; IA.cfgMsg = null; iaMontar(); } }))));
   }
   if (!IA.msgs.length) {
@@ -11187,7 +11324,7 @@ function iaCorpoChat() {
   for (const m of IA.msgs) fio.append(iaMensagem(m.texto, m.papel, m.papel === 'assistant' ? { nome: m.nome || ag.nome } : null));
   if (IA.pensando) fio.append(h('div', { class: 'ia-msg sis', text: 'A pensar…' }));
 
-  const txt = h('textarea', { rows: 2, placeholder: est.temChave ? 'Escreva a pergunta e carregue em Enter…' : 'Configure primeiro a chave do Gemini…', 'aria-label': 'Pergunta para o assistente' });
+  const txt = h('textarea', { rows: 2, placeholder: est.temChave ? 'Escreva a pergunta e carregue em Enter…' : 'O administrador configura primeiro a chave do assistente…', 'aria-label': 'Pergunta para o assistente' });
   const enviar = async () => {
     const t = txt.value.trim();
     if (!t || IA.ocupado) return;
@@ -11211,20 +11348,60 @@ function iaCorpoChat() {
   return h('div', { class: 'ia-corpo' }, lado, h('section', { style: 'flex:1;min-width:0;display:flex;flex-direction:column;min-height:0' }, fio, esc, acoes));
 }
 
+function fornNomeIA(est) {
+  const f = (est.fornecedores || []).find((x) => x.id === (est.fornecedor || 'gemini'));
+  if (!f) return 'Gemini';
+  const n = String(f.nome || '');
+  const p = n.indexOf(' (');
+  return p > 0 ? n.slice(0, p) : n;
+}
+
 function iaCorpoConfig() {
   const est = IA.estado || {};
+  const fornecedores = est.fornecedores || [{ id: 'gemini', nome: 'Google Gemini', nota: 'Chave gratuita em aistudio.google.com/apikey', basePadrao: 'https://generativelanguage.googleapis.com/v1beta' }];
+  const forn = est.fornecedor || 'gemini';
+  const infoDe = (id) => fornecedores.find((x) => x.id === id) || {};
   const msg = h('p', { class: IA.cfgMsg ? 'pill warn' : 'note', style: 'white-space:normal', text: IA.cfgMsg || '' });
-  const chave = h('input', { type: 'password', autocomplete: 'off', placeholder: est.temChave ? `Chave configurada (termina em ${est.chaveFim || '····'}) — escreva outra para substituir` : 'Cole aqui a chave do Google AI Studio (começa por AIza…)' });
-  const modelo = h('select', {}, (est.modelos || ['gemini-2.5-flash']).map((m) => h('option', { value: m, text: m, selected: m === (est.modelo || 'gemini-2.5-flash') })));
+  const modelosMsg = h('p', { class: 'note', style: 'white-space:normal;margin:4px 0 0' });
+
+  const selForn = h('select', {}, fornecedores.map((f) => h('option', { value: f.id, text: f.nome, selected: f.id === forn })));
+  const notaForn = h('p', { class: 'note', style: 'white-space:normal;margin:4px 0 0', text: (infoDe(forn).nota || '') });
+  const base = h('input', { type: 'text', value: est.base || '', placeholder: 'Endereço da API (por omissão: ' + (infoDe(forn).basePadrao || '') + ')', autocomplete: 'off' });
+  const chave = h('input', { type: 'password', autocomplete: 'off', placeholder: est.temChave && est.fornecedor === forn ? `Chave configurada (termina em ${est.chaveFim || '····'}) — escreva outra para substituir` : 'Cole aqui a chave do serviço' });
+  const dl = h('datalist', { id: 'ia-lista-modelos' });
+  const modelo = h('input', { type: 'text', value: est.modelo || '', list: 'ia-lista-modelos', placeholder: 'Nome do modelo (ex.: ' + (est.sugerido || 'gemini-2.5-flash') + ')', autocomplete: 'off' });
   const temp = h('input', { type: 'range', min: 0, max: 1, step: 0.1, value: String(est.temperatura ?? 0.4), style: 'width:12rem' });
   const tempV = h('span', { class: 'note', text: String(est.temperatura ?? 0.4) });
   temp.oninput = () => { tempV.textContent = temp.value; };
   const teste = h('p', { class: 'note', style: 'white-space:normal;margin:0' });
 
+  selForn.onchange = () => {
+    const info = infoDe(selForn.value);
+    notaForn.textContent = info.nota || '';
+    base.placeholder = 'Endereço da API (por omissão: ' + (info.basePadrao || '') + ')';
+    chave.placeholder = info.id === 'openai' && /ollama|localhost/i.test(base.value) ? 'Chave (pode ficar vazia em serviços locais)' : 'Cole aqui a chave do serviço';
+  };
+
+  const valores = () => ({ fornecedor: selForn.value, base: base.value.trim(), chave: chave.value.trim() });
+
+  const buscar = async () => {
+    const v = valores();
+    modelosMsg.textContent = 'A pedir os modelos ao serviço…';
+    const r = await window.educstat.ia('modelos', { fornecedor: v.fornecedor, base: v.base || undefined, chave: v.chave || undefined });
+    if (r?.ok && (r.modelos || []).length) {
+      dl.replaceChildren(...r.modelos.map((m) => h('option', { value: m })));
+      if (!modelo.value.trim()) modelo.value = r.sugerido || r.modelos[0];
+      modelosMsg.textContent = `${r.modelos.length} modelos disponíveis neste fornecedor: comece a escrever no campo e escolha da lista.`;
+    } else {
+      modelosMsg.textContent = (r?.erro || 'Não foi possível obter a lista de modelos.') + ' Pode escrever o nome do modelo à mão.';
+      if (r?.sugerido && !modelo.value.trim()) modelo.value = r.sugerido;
+    }
+  };
+
   const agentesBox = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
   const desenharAgentes = () => {
     agentesBox.replaceChildren();
-    if (!IA.agentesCustom.length) agentesBox.append(h('p', { class: 'note', text: 'Ainda não criou agentes próprios. Os agentes incluídos (assistente, analista de dados, redactor, revisor e formador) estão sempre disponíveis.' }));
+    if (!IA.agentesCustom.length) agentesBox.append(h('p', { class: 'note', text: 'Ainda não criou agentes próprios. Os agentes incluídos (assistente, analista de dados, redactor, revisor e formador) estão sempre disponíveis e o administrador pode acrescentar os seus.' }));
     IA.agentesCustom.forEach((a, i) => {
       const nome = h('input', { type: 'text', value: a.nome || '', placeholder: 'Nome do agente (ex.: Analista de Tete)' });
       const desc = h('input', { type: 'text', value: a.descricao || '', placeholder: 'Descrição curta (opcional)' });
@@ -11240,39 +11417,47 @@ function iaCorpoConfig() {
   desenharAgentes();
 
   const guardar = async () => {
-    const a = { modelo: modelo.value, temperatura: +temp.value, agentes: IA.agentesCustom.filter((x) => (x.nome || '').trim() && (x.instrucoes || '').trim()) };
-    if (chave.value.trim()) a.chave = chave.value.trim();
+    const v = valores();
+    const a = { fornecedor: v.fornecedor, base: v.base || undefined, limparBase: !v.base, modelo: modelo.value.trim(), temperatura: +temp.value, agentes: IA.agentesCustom.filter((x) => (x.nome || '').trim() && (x.instrucoes || '').trim()) };
+    if (v.chave) a.chave = v.chave;
     const r = await window.educstat.ia('config', a);
     if (r?.ok === false) { IA.cfgMsg = r.erro || 'Não foi possível gravar.'; iaMontar(); return; }
     IA.estado = r; IA.cfg = false; IA.cfgMsg = null; IA.agente = IA.agente || 'assistente';
     await iaActualizarEstado();
-    toast('Configuração do assistente gravada' + (r?.pendente ? ' neste computador; segue para o Drive quando houver ligação.' : '.'));
+    toast('Configuração do assistente gravada' + (r?.pendente ? ' neste computador; segue para o Drive quando houver ligação.' : ' (a chave fica só neste computador).'));
     iaMontar();
   };
   const remover = async () => {
-    if (!(await confirmBox('Remover a chave do Gemini deste sistema? O assistente deixa de responder até colocar outra.', 'Remover'))) return;
+    if (!(await confirmBox('Remover a chave do assistente deste computador? O assistente deixa de responder até colocar outra.', 'Remover'))) return;
     const r = await window.educstat.ia('config', { limparChave: true });
     IA.estado = r; IA.cfgMsg = 'Chave removida.'; await iaActualizarEstado(); iaMontar();
   };
   const testar = async () => {
     teste.className = 'note'; teste.textContent = 'A testar a ligação…';
-    if (chave.value.trim()) { const r0 = await window.educstat.ia('config', { chave: chave.value.trim() }); if (r0?.ok === false) { teste.className = 'pill bad'; teste.textContent = r0.erro; return; } IA.estado = r0; }
+    const v = valores();
+    const a = { fornecedor: v.fornecedor, base: v.base || undefined, limparBase: !v.base, modelo: modelo.value.trim() };
+    if (v.chave) a.chave = v.chave;
+    const r0 = await window.educstat.ia('config', a);
+    if (r0?.ok === false) { teste.className = 'pill bad'; teste.textContent = r0.erro; return; }
+    IA.estado = r0;
     const r = await window.educstat.ia('teste', {});
     teste.className = r?.ok ? 'pill ok' : 'pill bad';
-    teste.textContent = r?.ok ? 'Ligação ao Gemini a funcionar (' + (r.modelo || '') + '): ' + String(r.resposta || 'OK').slice(0, 60) : (r?.erro || 'Falhou.');
+    teste.textContent = r?.ok ? fornNomeIA(r) + ' a funcionar (' + (r.modelo || '') + '): ' + String(r.resposta || 'OK').slice(0, 60) : (r?.erro || 'Falhou.');
     if (r?.ok) await iaActualizarEstado();
   };
 
   return h('div', { class: 'ia-corpo' }, h('div', { class: 'ia-cfg' },
-    h('div', { class: 'row between' }, h('h3', { text: 'Chave do Gemini' }), h('button', { class: 'btn sm', type: 'button', text: '← Voltar à conversa', onclick: () => { IA.cfg = false; iaMontar(); } })),
-    h('p', { class: 'note', style: 'white-space:normal', text: 'O Gemini tem um nível gratuito. Crie a chave em aistudio.google.com/apikey com uma conta Google, cole-a abaixo e guarde. A chave fica no servidor (nunca é mostrada no programa) e é sincronizada com o Google Drive como as restantes definições. Também pode definir GEMINI_API_KEY no ambiente do servidor.' }),
-    h('p', { class: 'note', style: 'white-space:normal', text: est.temChave ? `Estado: chave configurada (termina em ${est.chaveFim || '····'}; origem: ${est.fonte || 'config'}).` : 'Estado: ainda não há chave.' }),
+    h('div', { class: 'row between' }, h('h3', { text: 'Fornecedor e chave' }), h('button', { class: 'btn sm', type: 'button', text: '← Voltar à conversa', onclick: () => { IA.cfg = false; iaMontar(); } })),
+    h('label', { class: 'f' }, 'Fornecedor', selForn), notaForn,
+    h('label', { class: 'f' }, 'Endereço da API (opcional)', base),
+    h('p', { class: 'note', style: 'white-space:normal', text: 'A chave fica guardada apenas neste computador (configuração local do servidor) e nunca é mostrada no programa nem entra na sincronização. Também pode defini-la no ambiente do servidor (GEMINI_API_KEY, OPENAI_API_KEY ou ANTHROPIC_API_KEY).' }),
     h('label', { class: 'f' }, 'Chave', chave),
-    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Testar ligação', onclick: testar }), est.temChave ? h('button', { class: 'btn sm warn', type: 'button', text: 'Remover chave', onclick: remover }) : null, h('a', { class: 'btn sm', href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener', text: 'Obter chave gratuita' })),
-    teste, msg,
+    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Testar ligação', onclick: testar }), h('button', { class: 'btn', type: 'button', text: 'Buscar modelos da API', onclick: buscar }), est.temChave ? h('button', { class: 'btn sm warn', type: 'button', text: 'Remover chave', onclick: remover }) : null),
+    modelosMsg, teste, msg,
     h('h3', { text: 'Modelo e comportamento' }),
-    h('div', { class: 'row' }, h('label', { class: 'f' }, 'Modelo', modelo), h('label', { class: 'f' }, 'Criatividade (0 = exacto, 1 = mais livre)'), h('div', { class: 'row', style: 'align-items:center;gap:6px' }, temp, tempV)),
-    h('p', { class: 'note', style: 'white-space:normal', text: 'Para indicadores e textos oficiais recomenda-se 0,2 a 0,5. O modelo “flash” é o mais rápido e barato; o “pro” responde melhor mas gasta mais do limite gratuito.' }),
+    h('label', { class: 'f' }, 'Modelo', modelo), dl,
+    h('div', { class: 'row' }, h('label', { class: 'f' }, 'Criatividade (0 = exacto, 1 = mais livre)'), h('div', { class: 'row', style: 'align-items:center;gap:6px' }, temp, tempV)),
+    h('p', { class: 'note', style: 'white-space:normal', text: 'Os modelos não estão fechados no programa: carregue em “Buscar modelos da API” para ver os que o fornecedor tem hoje, ou escreva o nome à mão. Para indicadores e textos oficiais recomenda-se criatividade 0,2 a 0,5.' }),
     h('h3', { text: 'Agentes próprios' }),
     h('p', { class: 'note', style: 'white-space:normal', text: 'Pode criar quantos agentes precisar (por exemplo, um para cada distrito ou para uma tarefa específica). Cada agente tem instruções próprias e pode ou não receber o resumo de dados do sistema.' }),
     agentesBox,

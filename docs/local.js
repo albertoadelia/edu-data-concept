@@ -3,10 +3,31 @@
 (() => {
   if (window.educstat) return; // já existe (modo Electron)
 
+  // UI-12: as mensagens que o utilizador vê saem do dicionário, pelo CÓDIGO
+  // devolvido pelo servidor (o texto bruto fica guardado em mensagemOriginal
+  // para diagnóstico); sem código, mostra-se o texto do servidor.
+  const MSG_ERRO = {
+    SESSAO: 'A sessão expirou: entre de novo para continuar.',
+    PERFIL: 'O seu perfil não permite esta operação.',
+    ORIGEM: 'Pedido recusado por segurança.',
+    PEDIDO: 'Pedido inválido ou acima do limite permitido.',
+    LIMITE: 'Ficheiro ou dados acima do limite permitido.',
+    COLECCAO: 'Colecção inválida ou reservada.',
+    ARMAZENAMENTO: 'Não foi possível gravar na pasta de dados. Verifique o disco e tente de novo.',
+    REDE: 'Sem ligação ao servidor. Tente de novo.',
+    PALAVRAPASSE: 'Palavra-passe incorrecta ou conta indisponível.'
+  };
+  const msgErroDe = (r2) => {
+    if (r2.codigo && MSG_ERRO[r2.codigo]) { r2.mensagemOriginal = r2.erro; return MSG_ERRO[r2.codigo]; }
+    return r2.erro;
+  };
   const postJSON = async (url, body) => {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
     const t = await r.text();
-    try { return JSON.parse(t); } catch { return { erro: t || ('HTTP ' + r.status) }; }
+    let r2;
+    try { r2 = JSON.parse(t); } catch { return { erro: t || ('HTTP ' + r.status) }; }
+    if (r2 && typeof r2.erro === 'string') r2.erro = msgErroDe(r2);
+    return r2;
   };
   const getJSON = async (url) => {
     const r = await fetch(url);
@@ -233,6 +254,9 @@
     // sugestões / diário
     sugestaoServidor: (o) => postJSON('/api/sug/enviar', o || {}),
     sugestoes: (op, a) => postJSON('/api/sug/gerir', { op, a }),
+    actConsulta: (a) => postJSON('/api/act/consulta', a || {}),
+    actExportar: (a) => postJSON('/api/act/exportar', a || {}),
+    privacidade: (op, a) => postJSON('/api/privacidade', { op, ...(a || {}) }),
     diarioImportacao: (op, a) => postJSON('/api/imp/diario', { op, a }),
     // janela (zoom tratado no browser; sair/ecrã inteiro no servidor desktop)
     janela: (a) => {
